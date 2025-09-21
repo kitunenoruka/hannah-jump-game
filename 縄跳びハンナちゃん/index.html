@@ -1,0 +1,526 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <!-- ★★★ 修正点: タイトルを変更 ★★★ -->
+    <title>縄跳びハンナちゃん</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* ゲームに合うフォントをGoogle Fontsから読み込み */
+        @import url('https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@700&display=swap');
+        body {
+            font-family: 'M PLUS Rounded 1c', sans-serif;
+            touch-action: manipulation; /* スマートフォンでのダブルタップズームを無効化 */
+        }
+        /* Canvasの描画がシャープになるおまじない */
+        canvas {
+            image-rendering: -moz-crisp-edges;
+            image-rendering: -webkit-crisp-edges;
+            image-rendering: pixelated;
+            image-rendering: crisp-edges;
+        }
+    </style>
+</head>
+<body class="bg-gray-900 text-white flex flex-col items-center justify-center min-h-screen p-4">
+
+    <div class="w-full max-w-2xl mx-auto">
+        <!-- ★★★ 修正点: タイトルを変更 ★★★ -->
+        <h1 class="text-4xl font-bold text-center mb-2 text-yellow-300">縄跳びハンナちゃん</h1>
+        <div class="flex justify-between items-center mb-4 text-xl">
+            <div>
+                <span class="text-gray-400">SCORE:</span>
+                <span id="score" class="font-bold text-2xl">0</span>
+            </div>
+            <div>
+                <span class="text-gray-400">HIGH SCORE:</span>
+                <span id="highScore" class="font-bold text-2xl">0</span>
+            </div>
+        </div>
+
+        <!-- ゲーム画面 -->
+        <div id="game-container" class="relative w-full aspect-[4/3] bg-gray-800 rounded-2xl shadow-2xl overflow-hidden border-4 border-gray-700">
+            <canvas id="gameCanvas" class="absolute top-0 left-0 w-full h-full"></canvas>
+            
+            <!-- ゲーム開始前/オーバーレイ画面 -->
+            <div id="overlay" class="absolute top-0 left-0 w-full h-full bg-black bg-opacity-70 flex flex-col items-center justify-center text-center p-8">
+                <div id="start-screen">
+                    <h2 class="text-3xl font-bold mb-4">遊び方</h2>
+                    <p class="mb-2"><span class="text-yellow-400 font-bold">[←] [→]</span> キーで移動</p>
+                    <p class="mb-6"><span class="text-yellow-400 font-bold">[スペース]</span> キーでジャンプ</p>
+                    <button id="startButton" class="bg-yellow-500 text-gray-900 font-bold py-3 px-8 rounded-lg text-2xl hover:bg-yellow-400 transition-all shadow-lg">ゲームスタート</button>
+                </div>
+                <div id="countdown-screen" class="hidden">
+                    <p id="countdown" class="text-9xl font-bold text-yellow-300"></p>
+                </div>
+                <div id="game-over-screen" class="hidden">
+                    <h2 class="text-6xl font-bold mb-4 text-red-500">GAME OVER</h2>
+                    <p class="text-2xl mb-2">SCORE: <span id="finalScore" class="font-bold"></span></p>
+                    <p class="text-xl mb-6">HIGH SCORE: <span id="finalHighScore" class="font-bold"></span></p>
+                    <button id="restartButton" class="bg-yellow-500 text-gray-900 font-bold py-3 px-8 rounded-lg text-2xl hover:bg-yellow-400 transition-all shadow-lg">もう一度遊ぶ</button>
+                </div>
+            </div>
+        </div>
+         <p class="text-center text-gray-500 mt-4 text-sm">
+            タイミングよくジャンプしてボーナスを狙え！ 緑はアイテム、赤は障害物。
+        </p>
+    </div>
+
+<script>
+    // DOM要素の取得
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const scoreEl = document.getElementById('score');
+    const highScoreEl = document.getElementById('highScore');
+    const overlay = document.getElementById('overlay');
+    const startScreen = document.getElementById('start-screen');
+    const countdownScreen = document.getElementById('countdown-screen');
+    const countdownEl = document.getElementById('countdown');
+    const gameOverScreen = document.getElementById('game-over-screen');
+    const finalScoreEl = document.getElementById('finalScore');
+    const finalHighScoreEl = document.getElementById('finalHighScore');
+    const startButton = document.getElementById('startButton');
+    const restartButton = document.getElementById('restartButton');
+
+    // Canvasの解像度を設定
+    let width, height;
+    function setCanvasSize() {
+        const dpr = window.devicePixelRatio || 1;
+        const rect = canvas.getBoundingClientRect();
+        canvas.width = rect.width * dpr;
+        canvas.height = rect.height * dpr;
+        width = canvas.width;
+        height = canvas.height;
+        ctx.scale(dpr, dpr); // 高解像度ディスプレイに対応
+    }
+    window.addEventListener('resize', setCanvasSize);
+    setCanvasSize();
+
+    // --- アセット管理 ---
+    const assets = {
+        background: new Image(),
+        player_ground: new Image(),
+        player_jump: new Image(),
+        turner_left_down: new Image(),  // エマ（腕下げ）
+        turner_left_up: new Image(),    // エマ（腕上げ）
+        turner_right_down: new Image(), // シェリー（腕下げ）
+        turner_right_up: new Image(),   // シェリー（腕上げ）
+    };
+    let assetsLoaded = false;
+    
+    // ゲームのアセットを事前に読み込む関数
+    function preloadAssets() {
+        return new Promise((resolve, reject) => {
+            let loadedCount = 0;
+            const assetEntries = Object.entries(assets);
+            const totalAssets = assetEntries.length;
+
+            if (totalAssets === 0) {
+                resolve();
+                return;
+            }
+            
+            assetEntries.forEach(([name, image]) => {
+                image.onload = () => {
+                    loadedCount++;
+                    if (loadedCount === totalAssets) {
+                        assetsLoaded = true;
+                        resolve();
+                    }
+                };
+                image.onerror = () => reject(new Error(`${name} 画像の読み込みに失敗しました。`));
+            });
+
+            // 画像ファイルのパスを指定
+            assets.background.src = './背景.jpg';
+            assets.player_ground.src = './ハンナ地面.png';
+            assets.player_jump.src = './ハンナジャンプ.png';
+            assets.turner_left_down.src = './エマ　腕を下げている.png';
+            assets.turner_left_up.src = './エマ　腕をあげている.png';
+            assets.turner_right_down.src = './シェリー　腕を下げている.png';
+            assets.turner_right_up.src = './シェリー　腕をあげている.png';
+        });
+    }
+
+    // --- 2. 主要なゲーム状態 ---
+    let isGameStarted = false;
+    let isGameOver = false;
+    let isCountingDown = false;
+    let score = 0;
+    let highScore = 0;
+
+    // --- 3. プレイヤーとキャラクターの設計 ---
+    const player = {
+        x: 0, y: 0, vy: 0,
+        lane: 1,
+        // ★★★ 修正点: プレイヤーのサイズを縄を回すキャラに合わせる ★★★
+        width: 120, height: 150,
+        radius: 60, // 当たり判定もサイズに合わせて調整
+        jumpVelocity: -12, gravity: 0.5,
+        isJumping: false,
+    };
+    
+    const turner = {
+        width: 120,
+        height: 150,
+    };
+
+    // --- 4. 縄の設計 ---
+    const rope = {
+        heightOffset: 150,
+        angle: 0,
+        speed: 0.05,
+    };
+    
+    // --- 5. ボーナス判定用メッセージ ---
+    let bonusMessages = [];
+
+    // --- 6. 難易度調整 ---
+    let jumpsSuccessful = 0;
+    
+    // --- 7. 障害物とアイテム ---
+    let obstacles = [];
+    let obstacleSpeed = 2.0;
+    const obstacleSpawnRate = 180;
+    let frameCount = 0;
+
+    // ハイスコアの読み込みと保存
+    function loadHighScore() {
+        const savedHighScore = localStorage.getItem('jumpMasterHighScore');
+        if (savedHighScore) {
+            highScore = parseInt(savedHighScore, 10);
+            highScoreEl.textContent = highScore;
+        }
+    }
+    function saveHighScore() {
+        if (score > highScore) {
+            highScore = score;
+            localStorage.setItem('jumpMasterHighScore', highScore);
+            highScoreEl.textContent = highScore;
+        }
+    }
+    
+    // ゲームのリセット
+    function resetGame() {
+        isGameStarted = false; isGameOver = false; isCountingDown = false;
+        score = 0; scoreEl.textContent = 0;
+        jumpsSuccessful = 0;
+        player.lane = 1; player.isJumping = false; player.vy = 0;
+        rope.angle = Math.PI / 2; rope.speed = 0.05;
+        obstacles = []; obstacleSpeed = 2.0;
+        bonusMessages = []; frameCount = 0;
+    }
+
+    // ゲーム開始処理
+    function startGame() {
+        resetGame();
+        isCountingDown = true;
+        startScreen.classList.add('hidden');
+        gameOverScreen.classList.add('hidden');
+        countdownScreen.classList.remove('hidden');
+        overlay.classList.remove('hidden');
+
+        let count = 3;
+        countdownEl.textContent = count;
+        const countdownInterval = setInterval(() => {
+            count--;
+            if (count > 0) {
+                countdownEl.textContent = count;
+            } else if (count === 0) {
+                countdownEl.textContent = "GO!";
+            } else {
+                clearInterval(countdownInterval);
+                isCountingDown = false;
+                isGameStarted = true;
+                overlay.classList.add('hidden');
+                requestAnimationFrame(gameLoop);
+            }
+        }, 1000);
+    }
+    
+    // --- 描画関数 ---
+    
+    // プレイヤーの物理演算と状態更新
+    function updatePlayer() {
+        const laneWidth = (canvas.clientWidth) / 3;
+        player.x = laneWidth * player.lane + laneWidth / 2;
+        // 地面のY座標を調整して全体を上に移動
+        const groundY = canvas.clientHeight - (player.height / 2) - 60; 
+
+        if (player.isJumping) {
+            player.y += player.vy;
+            player.vy += player.gravity;
+
+            if (player.y >= groundY) {
+                player.y = groundY;
+                player.isJumping = false;
+                player.vy = 0;
+                if (isRopeDown()) { gameOver(); }
+            }
+        } else {
+            player.y = groundY;
+        }
+    }
+    
+    // プレイヤーの描画
+    function drawPlayer() {
+        let currentImage = player.isJumping ? assets.player_jump : assets.player_ground;
+        if (currentImage && currentImage.complete && currentImage.naturalWidth !== 0) {
+            ctx.drawImage(currentImage, player.x - player.width / 2, player.y - player.height / 2, player.width, player.height);
+        } else {
+            ctx.beginPath();
+            ctx.arc(player.x, player.y, player.radius, 0, Math.PI * 2);
+            ctx.fillStyle = '#f6e05e'; ctx.fill(); ctx.closePath();
+        }
+    }
+
+    // 縄を回すキャラクターを描画する関数
+    function drawTurners() {
+        // 地面のY座標を調整して全体を上に移動
+        const groundY = canvas.clientHeight - (player.height / 2) - 60;
+        // ★★★ 修正点: プレイヤーとY座標を完全に合わせる ★★★
+        const turnerY = groundY;
+
+        // 縄の角度に応じて腕の上下を切り替える
+        const isArmUp = Math.sin(rope.angle) < 0;
+        
+        const leftTurnerImg = isArmUp ? assets.turner_left_up : assets.turner_left_down;
+        const rightTurnerImg = isArmUp ? assets.turner_right_up : assets.turner_right_down;
+        
+        // 左のキャラクター (エマ)
+        if (leftTurnerImg && leftTurnerImg.complete) {
+            ctx.drawImage(leftTurnerImg, -20, turnerY - turner.height / 2, turner.width, turner.height);
+        }
+        // 右のキャラクター (シェリー)
+        if (rightTurnerImg && rightTurnerImg.complete) {
+            ctx.drawImage(rightTurnerImg, canvas.clientWidth - turner.width + 20, turnerY - turner.height / 2, turner.width, turner.height);
+        }
+    }
+    
+    // 縄の描画
+    function drawRope() {
+        // 1. 基準となる地面のY座標を定義
+        const groundY = canvas.clientHeight - (player.height / 2) - 60;
+
+        // 2. キャラクターの手のY座標を計算 (縄の端)
+        //    手の動きは縄の中央よりずっと小さい
+        const handMovementRange = 40;
+        const handY = groundY + Math.sin(rope.angle) * handMovementRange;
+
+        // 3. 縄の中央部分のY座標を計算 (最も大きく動く部分)
+        const ropeCenterY = groundY + Math.sin(rope.angle) * rope.heightOffset;
+        
+        // 4. 縄のしなり（膨らみ）を計算
+        const bulge = Math.cos(rope.angle) * 50;
+        
+        // 5. 縄の遠近感を太さで表現
+        const ropeThickness = 5 + Math.sin(rope.angle) * 4;
+
+        // 6. 縄の左右の端のX座標
+        const startX = 70; 
+        const endX = canvas.clientWidth - 70;
+
+        // 7. 描画処理
+        ctx.beginPath();
+        // 始点を左のキャラクターの手に設定
+        ctx.moveTo(startX, handY);
+        
+        // 制御点(縄の中央)と終点(右キャラクターの手)を設定して曲線を描画
+        ctx.quadraticCurveTo(canvas.clientWidth / 2, ropeCenterY + bulge, endX, handY);
+
+        ctx.lineWidth = ropeThickness > 1 ? ropeThickness : 1;
+        ctx.strokeStyle = '#8B4513';
+        ctx.stroke();
+    }
+    
+    // 障害物とアイテムの描画と更新
+    function drawObstacles() {
+        obstacles.forEach(obs => {
+            obs.y += obs.speed;
+            const laneWidth = canvas.clientWidth / 3;
+            const x = laneWidth * obs.lane + laneWidth / 2;
+            ctx.beginPath();
+            ctx.arc(x, obs.y, obs.radius, 0, Math.PI * 2);
+            ctx.fillStyle = obs.color; ctx.fill(); ctx.closePath();
+        });
+        obstacles = obstacles.filter(obs => obs.y < canvas.clientHeight + obs.radius);
+    }
+
+    // ボーナスメッセージの描画
+    function drawBonusMessages() {
+        ctx.font = 'bold 32px "M PLUS Rounded 1c"';
+        ctx.textAlign = 'center';
+        bonusMessages.forEach(msg => {
+            msg.y -= 1; msg.opacity -= 0.02;
+            ctx.fillStyle = `rgba(${msg.color}, ${msg.opacity})`;
+            ctx.fillText(msg.text, player.x, msg.y);
+        });
+        bonusMessages = bonusMessages.filter(msg => msg.opacity > 0);
+    }
+
+    // シーン全体の描画
+    function drawScene() {
+        if (assetsLoaded) {
+            ctx.drawImage(assets.background, 0, 0, canvas.clientWidth, canvas.clientHeight);
+        } else {
+            ctx.clearRect(0, 0, canvas.clientWidth, canvas.clientHeight);
+        }
+        
+        drawTurners();
+
+        if (Math.sin(rope.angle) < 0) drawRope();
+        drawObstacles();
+        drawPlayer();
+        if (Math.sin(rope.angle) >= 0) drawRope();
+        drawBonusMessages();
+    }
+
+    // --- 更新と判定ロジック ---
+
+    function isRopeDown() {
+        const normalizedAngle = rope.angle % (Math.PI * 2);
+        return normalizedAngle > Math.PI * 1.95 || normalizedAngle < Math.PI * 0.05;
+    }
+
+    function update() {
+        updatePlayer();
+        frameCount++;
+        
+        const oldAngle = rope.angle;
+        rope.angle += rope.speed;
+
+        if (oldAngle % (2 * Math.PI) > rope.angle % (2 * Math.PI)) {
+            score++;
+            jumpsSuccessful++;
+            if (jumpsSuccessful > 0 && jumpsSuccessful % 5 === 0) {
+                rope.speed += 0.005;
+                obstacleSpeed += 0.1;
+            }
+        }
+        
+        if (!player.isJumping && isRopeDown()) {
+            gameOver();
+            return; 
+        }
+        
+        if (frameCount % obstacleSpawnRate === 0) {
+            spawnObstacleOrItem();
+        }
+        
+        obstacles.forEach((obs, index) => {
+            const laneWidth = canvas.clientWidth / 3;
+            const obsX = laneWidth * obs.lane + laneWidth / 2;
+            const dist = Math.sqrt(Math.pow(player.x - obsX, 2) + Math.pow(player.y - obs.y, 2));
+            if (dist < player.radius + obs.radius) {
+                if (obs.type === 'obstacle') {
+                    gameOver();
+                } else {
+                    score += 10;
+                    obstacles.splice(index, 1);
+                    bonusMessages.push({ text: "+10", y: player.y - 30, opacity: 1, color: "56, 161, 105" });
+                }
+            }
+        });
+        scoreEl.textContent = score;
+    }
+
+    function spawnObstacleOrItem() {
+        const typeRoll = Math.random();
+        const spawnChance = 0.7;
+        let newObject;
+
+        if (typeRoll < spawnChance) {
+            newObject = { type: 'obstacle', lane: Math.floor(Math.random() * 3), y: -20, radius: 15, speed: obstacleSpeed, color: '#e53e3e'};
+        } else {
+            newObject = { type: 'item', lane: Math.floor(Math.random() * 3), y: -20, radius: 12, speed: obstacleSpeed, color: '#38a169'};
+        }
+        obstacles.push(newObject);
+    }
+    
+    // --- ゲームループ ---
+    function gameLoop(timestamp) {
+        if (isGameOver || !isGameStarted) return;
+        update();
+        drawScene();
+        requestAnimationFrame(gameLoop);
+    }
+    
+    // ゲームオーバー処理
+    function gameOver() {
+        isGameOver = true; isGameStarted = false;
+        saveHighScore();
+        finalScoreEl.textContent = score;
+        finalHighScoreEl.textContent = highScore;
+        gameOverScreen.classList.remove('hidden');
+        startScreen.classList.add('hidden');
+        countdownScreen.classList.add('hidden');
+        overlay.classList.remove('hidden');
+    }
+
+    // --- イベントハンドラ ---
+    function handleKeyDown(e) {
+        if (e.code === 'Space' || e.code === 'ArrowUp') {
+            if (isGameOver || (!isGameStarted && !isCountingDown)) {
+                startGame();
+                return;
+            }
+            if (isGameStarted && !player.isJumping) {
+                player.isJumping = true;
+                player.vy = player.jumpVelocity;
+                checkJumpBonus();
+            }
+        }
+        if (isGameStarted && !isGameOver) {
+            if (e.code === 'ArrowLeft') {
+                if (player.lane > 0) player.lane--;
+            } else if (e.code === 'ArrowRight') {
+                if (player.lane < 2) player.lane++;
+            }
+        }
+    }
+        
+    // 5. ジャンプボーナス判定
+    function checkJumpBonus() {
+        const angle = rope.angle % (Math.PI * 2);
+        let bonus = 0;
+        let text = "";
+        let color = "";
+        
+        if (angle > Math.PI * 1.70 || angle < Math.PI * 0.30) { bonus = 10; text = "NICE"; color = "59, 130, 246"; }
+        if (angle > Math.PI * 1.80 || angle < Math.PI * 0.20) { bonus = 20; text = "GOOD!"; color = "245, 158, 11"; } 
+        if (angle > Math.PI * 1.90 || angle < Math.PI * 0.10) { bonus = 30; text = "GREAT!!"; color = "239, 68, 68"; }
+        
+        if (bonus > 0) {
+            score += bonus;
+            bonusMessages.push({ text: text, y: player.y - 30, opacity: 1, color: color });
+        }
+    }
+
+    // --- 初期化処理 ---
+    window.addEventListener('keydown', handleKeyDown);
+    startButton.addEventListener('click', startGame);
+    restartButton.addEventListener('click', startGame);
+    
+    startButton.disabled = true;
+    startButton.textContent = 'イラストを準備中...';
+
+    preloadAssets().then(() => {
+        startButton.disabled = false;
+        startButton.textContent = 'ゲームスタート';
+        loadHighScore();
+        resetGame();
+        updatePlayer(); 
+        drawScene();
+    }).catch(error => {
+        console.error(error);
+        startButton.textContent = 'ロードエラー';
+        ctx.fillStyle = 'red';
+        ctx.textAlign = 'center';
+        ctx.font = '20px "M PLUS Rounded 1c"';
+        ctx.fillText('画像の読み込みに失敗しました', canvas.clientWidth / 2, canvas.clientHeight / 2);
+    });
+
+</script>
+</body>
+</html>
+
